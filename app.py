@@ -88,22 +88,56 @@ for key in ['step1_done', 'step2_done', 'step3_done', 'step4_done']:
 st.title("🌋 基于稳定溢流相安山岩替代泥岩的声波时差法剥蚀量恢复系统")
 st.caption("分步按钮驱动工作流：第一步载入数据 ➔ 第二步标准井反算标定 ➔ 第三步目标井应用求取 ΔH ➔ 第四步生成半对数平行直线对比图")
 
-# 侧边栏：模板下载与全局重置
-st.sidebar.header("📥 1. 标准数据模板")
+# =========================================================================
+# 侧边栏（左侧区域）：放置原理流程图 + 模板下载 + 状态重置
+# =========================================================================
+st.sidebar.header("🧭 核心原理与工作流程图")
+st.sidebar.markdown("""
+<div style="background-color:#f8f9fa; border:1px solid #d0d7de; border-radius:8px; padding:10px; font-size:12.5px; line-height:1.45;">
+  <div style="background:#f2f0f7; border-left:4px solid #756bb1; padding:6px 8px; border-radius:4px; margin-bottom:6px;">
+    <b style="color:#4a1486;">【一、物理等效替代基础】</b><br>
+    • <b>宏观展布：</b>席状熔岩流，横向均一<br>
+    • <b>垂向压实：</b>孔隙随埋深指数递减<br>
+    • <b>等效骨架：</b>微裂缝/蚀变打包为 <b>Δt<sub>ma,an</sub></b>
+  </div>
+
+  <div style="text-align:center; color:#666; font-weight:bold; margin:2px 0;">⬇️ 阶段一：标准井建立（已知 ΔH<sub>std</sub>）</div>
+  <div style="background:#eef6fc; border-left:4px solid #2b5c8f; padding:6px 8px; border-radius:4px; margin-bottom:6px;">
+    <b style="color:#1f4e78;">【二、反算标定区域常量】</b><br>
+    1. 拟合下伏安山岩正常压实曲线<br>
+    2. 反算等效骨架 <b>Δt<sub>ma,an</sub></b> 与压实斜率 <b>c</b><br>
+    3. 计算岩性靠拢比例因子 <b>K<sub>lith</sub></b>
+  </div>
+
+  <div style="text-align:center; color:#666; font-weight:bold; margin:2px 0;">⬇️ 阶段二：跨井迁移至目标井</div>
+  <div style="background:#edf8e9; border-left:4px solid #2ca25f; padding:6px 8px; border-radius:4px;">
+    <b style="color:#005a32;">【三、交点垂线截断求 ΔH】</b><br>
+    ① 上覆泥岩拟合 ➔ 交剥蚀面于 <b>交点 C</b><br>
+    ② 下伏安山岩乘 <b>K<sub>lith</sub></b> 靠拢泥岩归位<br>
+    ③ 向上平行延伸 ➔ 触及 C 垂线于 <b>点 D</b><br>
+    ④ 剥蚀厚度：<b>ΔH = Z<sub>unc</sub> - Z<sub>D</sub></b>
+  </div>
+</div>
+""", unsafe_allow_html=True)
+
+st.sidebar.markdown("---")
+st.sidebar.header("📥 标准数据模板")
 df_std_demo, df_unk_demo = generate_sample_data()
 st.sidebar.download_button(
     "下载标准井数据模板 (CSV)",
     data=df_std_demo.to_csv(index=False).encode('utf-8-sig'),
-    file_name="standard_well_template.csv", mime="text/csv"
+    file_name="standard_well_template.csv", mime="text/csv",
+    use_container_width=True
 )
 st.sidebar.download_button(
     "下载目标井数据模板 (CSV)",
     data=df_unk_demo.to_csv(index=False).encode('utf-8-sig'),
-    file_name="target_well_template.csv", mime="text/csv"
+    file_name="target_well_template.csv", mime="text/csv",
+    use_container_width=True
 )
 
 st.sidebar.markdown("---")
-st.sidebar.header("🔄 2. 流程状态控制")
+st.sidebar.header("🔄 流程状态控制")
 if st.sidebar.button("重置全部步骤状态", use_container_width=True):
     for key in ['step1_done', 'step2_done', 'step3_done', 'step4_done', 'df_std', 'df_unk', 'calib_res', 'target_res']:
         if key in st.session_state:
@@ -477,7 +511,6 @@ else:
         plt.subplots_adjust(left=0.05, right=0.99, top=0.91, bottom=0.11)
         st.pyplot(fig)
 
-        # 提供高清图片下载按钮
         buf = io.BytesIO()
         fig.savefig(buf, format="png", dpi=300, bbox_inches='tight')
         st.download_button(
