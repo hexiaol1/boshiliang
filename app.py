@@ -91,7 +91,7 @@ for key in ['step1_done', 'step2_done', 'step3_done', 'step4_done']:
     if key not in st.session_state:
         st.session_state[key] = False
 
-st.title("🌋 基于稳定溢流相安山岩替代泥岩的声波时差法剥蚀量恢复系统")
+st.title("🌋 基于稳定溢流相火成岩替代泥岩的声波时差法剥蚀量恢复平台")
 st.caption("对数截距解析法工作流：第一步载入数据 ➔ 第二步标准井求根标定 Δt_ma,an ➔ 第三步目标井截距差求取 H ➔ 第四步半对数平行直线成图")
 
 # =========================================================================
