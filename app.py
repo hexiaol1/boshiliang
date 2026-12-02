@@ -6,7 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.font_manager as fm
 from matplotlib.ticker import ScalarFormatter, FixedLocator
-from scipy.optimize import curve_fit
+from scipy.optimize import brentq
 
 # =========================================================================
 # 0. 云端与本地中文字体配置
@@ -34,43 +34,49 @@ setup_chinese_font()
 
 DT_F = 189.0  # 孔隙流体声波时差 (μs/ft)
 
-def compaction_model(z, dt_ma, phi0, c):
-    """指数压实模型 (Wyllie + Athy)"""
-    return dt_ma + (DT_F - dt_ma) * phi0 * np.exp(-c * z)
-
 @st.cache_data
 def generate_sample_data():
-    """生成物理自洽的标准井与目标井演示数据"""
+    """
+    严格按照截距公式生成物理自洽的演示数据：
+    ln(Δt - Δt_ma) + C * z = b
+    - 统一压实斜率 C = 0.00075 m⁻¹
+    - 泥岩骨架 Δt_ma,sh = 55.0 μs/ft, 安山岩等效骨架 Δt_ma,an = 46.1 μs/ft
+    - 标准井：Z_unc = 1500 m, 已知剥蚀量 H_std = 450 m
+    - 目标井：Z_unc = 1850 m, 真实剥蚀量 H_unk = 150 m
+    """
     np.random.seed(42)
-    c_true = 0.00075
-    dt_ma_sh, phi0_sh = 55.0, 0.45
-    dt_ma_an, phi0_an = 46.1, 0.28
+    C_true = 0.00075
+    dt_ma_sh = 55.0
+    dt_ma_an = 46.1
 
-    # 1. 标准井 (Z_UNC = 1500m, 已知剥蚀量 ΔH_std = 450m)
+    # 1. 标准井 (Z_UNC = 1500m, H_std = 450m, 正常压实截距 b_std = 4.10)
+    b_std = 4.10
     z_std_up = np.linspace(900, 1480, 45)
     z_std_dn = np.linspace(1520, 2900, 85)
     z_std_all = np.concatenate([z_std_up, z_std_dn])
     dt_std_sh = np.concatenate([
-        compaction_model(z_std_up, dt_ma_sh, phi0_sh, c_true) + np.random.normal(0, 0.35, len(z_std_up)),
+        dt_ma_sh + np.exp(b_std - C_true * z_std_up) + np.random.normal(0, 0.25, len(z_std_up)),
         np.full(len(z_std_dn), np.nan)
     ])
     dt_std_an = np.concatenate([
         np.full(len(z_std_up), np.nan),
-        compaction_model(z_std_dn + 450.0, dt_ma_an, phi0_an, c_true) + np.random.normal(0, 0.30, len(z_std_dn))
+        dt_ma_an + np.exp(b_std - C_true * (z_std_dn + 450.0)) + np.random.normal(0, 0.20, len(z_std_dn))
     ])
     df_std = pd.DataFrame({'Depth': z_std_all, 'DT_Shale': dt_std_sh, 'DT_Andesite': dt_std_an})
 
-    # 2. 目标井 (Z_UNC = 1850m, 真实剥蚀量 ΔH_unk = 150m)
+    # 2. 目标井 (Z_UNC = 1850m, H_unk = 150m, 上覆泥岩截距 b_u = 4.25, 下伏截距 b_l = b_u - C * 150)
+    b_u_true = 4.25
+    H_unk_true = 150.0
     z_unk_up = np.linspace(1350, 1830, 45)
     z_unk_dn = np.linspace(1870, 2600, 75)
     z_unk_all = np.concatenate([z_unk_up, z_unk_dn])
     dt_unk_sh = np.concatenate([
-        compaction_model(z_unk_up, dt_ma_sh, phi0_sh, c_true) + np.random.normal(0, 0.35, len(z_unk_up)),
+        dt_ma_sh + np.exp(b_u_true - C_true * z_unk_up) + np.random.normal(0, 0.25, len(z_unk_up)),
         np.full(len(z_unk_dn), np.nan)
     ])
     dt_unk_an = np.concatenate([
         np.full(len(z_unk_up), np.nan),
-        compaction_model(z_unk_dn + 150.0, dt_ma_an, phi0_an, c_true) + np.random.normal(0, 0.30, len(z_unk_dn))
+        dt_ma_an + np.exp(b_u_true - C_true * (z_unk_dn + H_unk_true)) + np.random.normal(0, 0.20, len(z_unk_dn))
     ])
     df_unk = pd.DataFrame({'Depth': z_unk_all, 'DT_Shale': dt_unk_sh, 'DT_Andesite': dt_unk_an})
 
@@ -86,36 +92,36 @@ for key in ['step1_done', 'step2_done', 'step3_done', 'step4_done']:
         st.session_state[key] = False
 
 st.title("🌋 基于稳定溢流相安山岩替代泥岩的声波时差法剥蚀量恢复系统")
-st.caption("分步按钮驱动工作流：第一步载入数据 ➔ 第二步标准井反算标定 ➔ 第三步目标井应用求取 ΔH ➔ 第四步生成半对数平行直线对比图")
+st.caption("对数截距解析法工作流：第一步载入数据 ➔ 第二步标准井求根标定 Δt_ma,an ➔ 第三步目标井截距差求取 H ➔ 第四步半对数平行直线成图")
 
 # =========================================================================
-# 侧边栏（左侧区域）：放置原理流程图 + 模板下载 + 状态重置
+# 侧边栏（左侧区域）：放置解析公式原理流程图 + 模板下载 + 状态重置
 # =========================================================================
-st.sidebar.header("🧭 核心原理与工作流程图")
+st.sidebar.header("🧭 解析公式与原理流程图")
 st.sidebar.markdown("""
-<div style="background-color:#f8f9fa; border:1px solid #d0d7de; border-radius:8px; padding:10px; font-size:12.5px; line-height:1.45;">
+<div style="background-color:#f8f9fa; border:1px solid #d0d7de; border-radius:8px; padding:10px; font-size:12.5px; line-height:1.48;">
   <div style="background:#f2f0f7; border-left:4px solid #756bb1; padding:6px 8px; border-radius:4px; margin-bottom:6px;">
     <b style="color:#4a1486;">【一、物理等效替代基础】</b><br>
-    • <b>宏观展布：</b>席状熔岩流，横向均一<br>
-    • <b>垂向压实：</b>孔隙随埋深指数递减<br>
-    • <b>等效骨架：</b>微裂缝/蚀变打包为 <b>Δt<sub>ma,an</sub></b>
+    • <b>席状熔岩流：</b>宏观均一，替代缺失泥岩<br>
+    • <b>压实线性化：</b>ln(Δt - Δt<sub>ma</sub>) + C·z = b<br>
+    • <b>等效骨架：</b>微裂缝/蚀变统一打包为 <b>Δt<sub>ma,an</sub></b>
   </div>
 
-  <div style="text-align:center; color:#666; font-weight:bold; margin:2px 0;">⬇️ 阶段一：标准井建立（已知 ΔH<sub>std</sub>）</div>
+  <div style="text-align:center; color:#666; font-weight:bold; margin:2px 0;">⬇️ 阶段一：标准井求根标定（已知 H<sub>std</sub>）</div>
   <div style="background:#eef6fc; border-left:4px solid #2b5c8f; padding:6px 8px; border-radius:4px; margin-bottom:6px;">
-    <b style="color:#1f4e78;">【二、反算标定区域常量】</b><br>
-    1. 拟合下伏安山岩正常压实曲线<br>
-    2. 反算等效骨架 <b>Δt<sub>ma,an</sub></b> 与压实斜率 <b>c</b><br>
-    3. 计算岩性靠拢比例因子 <b>K<sub>lith</sub></b>
+    <b style="color:#1f4e78;">【二、单调方程唯一解标定】</b><br>
+    1. 拟合区域压实斜率 <b>C</b> 与泥岩截距 <b>b<sub>u,std</sub></b><br>
+    2. 求解 <b>f(Δt<sub>ma,an</sub>) = 0</b> 得唯一等效骨架：<br>
+    <code style="font-size:11px;">(1/N)∑ln(Δt<sub>i</sub>-Δt<sub>ma,an</sub>)+C(z̄+H<sub>std</sub>)-b<sub>u,std</sub>=0</code>
   </div>
 
   <div style="text-align:center; color:#666; font-weight:bold; margin:2px 0;">⬇️ 阶段二：跨井迁移至目标井</div>
   <div style="background:#edf8e9; border-left:4px solid #2ca25f; padding:6px 8px; border-radius:4px;">
-    <b style="color:#005a32;">【三、交点垂线截断求 ΔH】</b><br>
-    ① 上覆泥岩拟合 ➔ 交剥蚀面于 <b>交点 C</b><br>
-    ② 下伏安山岩乘 <b>K<sub>lith</sub></b> 靠拢泥岩归位<br>
-    ③ 向上平行延伸 ➔ 触及 C 垂线于 <b>点 D</b><br>
-    ④ 剥蚀厚度：<b>ΔH = Z<sub>unc</sub> - Z<sub>D</sub></b>
+    <b style="color:#005a32;">【三、截距差与交点 C 垂线定 H】</b><br>
+    ① 上覆泥岩截距：<b>b<sub>u</sub> = ln(Δt - Δt<sub>ma,sh</sub>) + C·z<sub>u</sub></b><br>
+    ② 下伏安山岩截距：<b>b<sub>l</sub> = ln(Δt - Δt<sub>ma,an</sub>) + C·z<sub>l</sub></b><br>
+    ③ 剥蚀厚度解析解：<b>H = (b<sub>u</sub> - b<sub>l</sub>) / C</b><br>
+    ④ 几何等价：归位线上延至 C 垂线 D 点
   </div>
 </div>
 """, unsafe_allow_html=True)
@@ -187,7 +193,7 @@ if st.session_state['step1_done']:
         st.dataframe(st.session_state['df_unk'].head(4), use_container_width=True)
 
 # =========================================================================
-# 第二步：标准井建立与等效骨架参数反算
+# 第二步：标准井建立与等效骨架参数反算（基于 f(Δt_ma,an) = 0 精确求根）
 # =========================================================================
 st.markdown("---")
 st.header("🎯 第二步：标准井建立与等效骨架参数标定")
@@ -199,142 +205,138 @@ else:
     with col_s1:
         Z_UNC_STD = st.number_input("标准井不整合面埋深 Z_unc,std (m)", value=1500.0, step=10.0)
     with col_s2:
-        KNOWN_DH_STD = st.number_input("标准井已知剥蚀量 ΔH_std (m)", value=450.0, step=10.0)
+        KNOWN_H_STD = st.number_input("标准井已知剥蚀量 H_std (m)", value=450.0, step=10.0)
     with col_s3:
-        DT_MA_SH = st.number_input("区域泥岩骨架时差 Δt_ma,sh (μs/ft)", value=55.0, step=0.5)
+        DT_MA_SH = st.number_input("泥岩骨架时差 Δt_ma,sh (μs/ft)", value=55.0, step=0.5)
 
-    if st.button("🎯 2. 执行标准井反算与参数标定", type="primary"):
+    if st.button("🎯 2. 执行标准井方程求根与参数标定", type="primary"):
         df_std = st.session_state['df_std']
         z_std_all = df_std['Depth'].values
         dt_sh_std = df_std['DT_Shale'].values
         dt_an_std = df_std['DT_Andesite'].values
 
-        valid_an_std = (z_std_all > Z_UNC_STD) & (~np.isnan(dt_an_std))
-        if np.sum(valid_an_std) < 5:
-            st.error(f"❌ 标准井在不整合面 ({Z_UNC_STD} m) 以下的有效安山岩点不足 5 个！")
+        sh_idx_std = (z_std_all < Z_UNC_STD) & (~np.isnan(dt_sh_std)) & (dt_sh_std > DT_MA_SH + 0.5)
+        an_idx_std = (z_std_all > Z_UNC_STD) & (~np.isnan(dt_an_std))
+
+        if np.sum(sh_idx_std) < 3 or np.sum(an_idx_std) < 5:
+            st.error("❌ 标准井在剥蚀面之上的有效泥岩点（需 ≥3 个）或之下的有效安山岩点（需 ≥5 个）不足！")
         else:
-            popt_an_std, _ = curve_fit(
-                lambda z, dt_ma, A_std, c: dt_ma + A_std * np.exp(-c * z),
-                z_std_all[valid_an_std], dt_an_std[valid_an_std],
-                p0=[46.0, 35.0, 0.00075],
-                bounds=([38.0, 2.0, 1e-5], [62.0, 200.0, 3e-3]),
-                maxfev=10000
-            )
-            dt_ma_an_est, A_an_std_est, c_an_est = popt_an_std
-            phi0_an_est = (A_an_std_est * np.exp(c_an_est * KNOWN_DH_STD)) / (DT_F - dt_ma_an_est)
+            # (1) 由标准井上覆泥岩段线性回归求区域压实斜率 C 与截距 b_u,std
+            # ln(Δt_u - Δt_ma,sh) = b_u,std - C * z_u
+            z_u_std = z_std_all[sh_idx_std]
+            y_u_std = np.log(dt_sh_std[sh_idx_std] - DT_MA_SH)
+            slope_neg, b_u_std = np.polyfit(z_u_std, y_u_std, 1)
+            C_est = -slope_neg  # 压实斜率 C (>0)
 
-            sh_idx_std = (z_std_all < Z_UNC_STD) & (~np.isnan(dt_sh_std))
-            if np.sum(sh_idx_std) >= 3:
-                popt_sh_std, _ = curve_fit(
-                    lambda z, phi0, c: compaction_model(z, DT_MA_SH, phi0, c),
-                    z_std_all[sh_idx_std], dt_sh_std[sh_idx_std],
-                    p0=[0.45, c_an_est], bounds=([0.05, 1e-5], [0.80, 3e-3])
-                )
-                phi0_sh_std, c_sh_std = popt_sh_std
+            # 严格按公式 b_u = mean(ln(Δt - Δt_ma,sh) + C * z_u) 复核截距
+            b_u_std = np.mean(y_u_std + C_est * z_u_std)
+
+            # (2) 构造目标函数 f(Δt_ma,an) = (1/N) * sum(ln(Δt_i - Δt_ma,an)) + C * (z_mean + H_std) - b_u_std = 0
+            z_l_std = z_std_all[an_idx_std]
+            dt_l_std = dt_an_std[an_idx_std]
+            z_l_mean = np.mean(z_l_std)
+            dt_l_min = np.min(dt_l_std)
+
+            def f_obj(dt_ma_an):
+                return np.mean(np.log(dt_l_std - dt_ma_an)) + C_est * (z_l_mean + KNOWN_H_STD) - b_u_std
+
+            # 在 [10.0, dt_l_min - 0.05] 区间内使用 Brent 法求唯一精确根
+            low_bound, high_bound = 10.0, dt_l_min - 0.05
+            if f_obj(low_bound) * f_obj(high_bound) > 0:
+                st.error(f"❌ 在合理区间 [{low_bound:.1f}, {high_bound:.1f}] 内未找到 f(Δt_ma,an)=0 的实根，请检查 H_std 或泥岩骨架设置！")
             else:
-                phi0_sh_std, c_sh_std = 0.45, c_an_est
+                dt_ma_an_est = brentq(f_obj, low_bound, high_bound, xtol=1e-8)
+                b_l_std = np.mean(np.log(dt_l_std - dt_ma_an_est) + C_est * z_l_std)
 
-            K_lith_std = ((DT_F - DT_MA_SH) * phi0_sh_std) / ((DT_F - dt_ma_an_est) * phi0_an_est)
-
-            st.session_state['calib_res'] = {
-                'Z_UNC_STD': Z_UNC_STD,
-                'KNOWN_DH_STD': KNOWN_DH_STD,
-                'DT_MA_SH': DT_MA_SH,
-                'dt_ma_an_est': dt_ma_an_est,
-                'A_an_std_est': A_an_std_est,
-                'c_an_est': c_an_est,
-                'phi0_an_est': phi0_an_est,
-                'phi0_sh_std': phi0_sh_std,
-                'c_sh_std': c_sh_std,
-                'K_lith_std': K_lith_std
-            }
-            st.session_state['step2_done'] = True
-            st.session_state['step3_done'] = False
-            st.session_state['step4_done'] = False
-            st.success("✅ 第二步完成：标准井等效骨架与压实参数已标定锁定！")
+                st.session_state['calib_res'] = {
+                    'Z_UNC_STD': Z_UNC_STD,
+                    'KNOWN_H_STD': KNOWN_H_STD,
+                    'DT_MA_SH': DT_MA_SH,
+                    'C_est': C_est,
+                    'b_u_std': b_u_std,
+                    'b_l_std': b_l_std,
+                    'dt_ma_an_est': dt_ma_an_est
+                }
+                st.session_state['step2_done'] = True
+                st.session_state['step3_done'] = False
+                st.session_state['step4_done'] = False
+                st.success("✅ 第二步完成：标准井方程 f(Δt_ma,an) = 0 求解成功！")
 
 if st.session_state['step2_done']:
     cal = st.session_state['calib_res']
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("标定安山岩等效骨架 Δt_ma,an", f"{cal['dt_ma_an_est']:.2f} μs/ft")
-    m2.metric("标定压实斜率 c", f"{cal['c_an_est']:.6f} m⁻¹")
-    m3.metric("标准初始孔隙度 φ0,an", f"{cal['phi0_an_est']:.4f}")
-    m4.metric("标定岩性靠拢因子 K_lith", f"{cal['K_lith_std']:.3f}")
+    m1.metric("反算安山岩等效骨架 Δt_ma,an", f"{cal['dt_ma_an_est']:.2f} μs/ft")
+    m2.metric("标定压实斜率 C", f"{cal['C_est']:.6f} m⁻¹")
+    m3.metric("标准井上覆泥岩截距 b_u,std", f"{cal['b_u_std']:.4f}")
+    m4.metric("标准井下伏安山岩截距 b_l,std", f"{cal['b_l_std']:.4f}")
 
 # =========================================================================
-# 第三步：目标井应用与剥蚀厚度求取
+# 第三步：目标井应用与剥蚀厚度求取（基于 H = (b_u - b_l) / C）
 # =========================================================================
 st.markdown("---")
 st.header("🧭 第三步：目标井应用与剥蚀厚度求取")
 
 if not st.session_state['step2_done']:
-    st.info("⏳ 请先点击第二步中的 **「🎯 2. 执行标准井反算与参数标定」** 按钮。")
+    st.info("⏳ 请先点击第二步中的 **「🎯 2. 执行标准井方程求根与参数标定」** 按钮。")
 else:
-    col_u1, col_u2 = st.columns(2)
-    with col_u1:
-        Z_UNC_UNK = st.number_input("目标井不整合面埋深 Z_unc (m)", value=1850.0, step=10.0)
-    with col_u2:
-        inherit_slope = st.checkbox("采用标准井标定的统一压实斜率 c（保证半对数直线严格平行）", value=True)
+    Z_UNC_UNK = st.number_input("目标井不整合面埋深 Z_unc (m)", value=1850.0, step=10.0)
 
-    if st.button("🧭 3. 应用标定参数计算目标井剥蚀量", type="primary"):
+    if st.button("🧭 3. 计算目标井截距差与剥蚀厚度 H", type="primary"):
         df_unk = st.session_state['df_unk']
         cal = st.session_state['calib_res']
+        C_est = cal['C_est']
+        DT_MA_SH = cal['DT_MA_SH']
+        dt_ma_an_est = cal['dt_ma_an_est']
+
         z_unk_all = df_unk['Depth'].values
         dt_sh_unk = df_unk['DT_Shale'].values
         dt_an_unk = df_unk['DT_Andesite'].values
 
-        sh_idx_unk = (z_unk_all < Z_UNC_UNK) & (~np.isnan(dt_sh_unk))
-        an_idx_unk = (z_unk_all > Z_UNC_UNK) & (~np.isnan(dt_an_unk))
+        sh_idx_unk = (z_unk_all < Z_UNC_UNK) & (~np.isnan(dt_sh_unk)) & (dt_sh_unk > DT_MA_SH + 0.5)
+        an_idx_unk = (z_unk_all > Z_UNC_UNK) & (~np.isnan(dt_an_unk)) & (dt_an_unk > dt_ma_an_est + 0.5)
 
         if np.sum(sh_idx_unk) < 3 or np.sum(an_idx_unk) < 5:
             st.error("❌ 目标井在剥蚀面之上的有效泥岩点（需 ≥3 个）或之下的有效安山岩点（需 ≥5 个）不足！")
         else:
-            c_use = cal['c_an_est'] if inherit_slope else cal['c_sh_std']
-            DT_MA_SH = cal['DT_MA_SH']
-            dt_ma_an_est = cal['dt_ma_an_est']
-            c_an_est = cal['c_an_est']
-            K_lith_std = cal['K_lith_std']
+            # 1. 上覆泥岩截距 b_u = mean(ln(Δt - Δt_ma,sh) + C * z_u)
+            z_u_unk = z_unk_all[sh_idx_unk]
+            dt_u_unk = dt_sh_unk[sh_idx_unk]
+            b_u_unk = np.mean(np.log(dt_u_unk - DT_MA_SH) + C_est * z_u_unk)
 
-            popt_sh_unk, _ = curve_fit(
-                lambda z, phi0: compaction_model(z, DT_MA_SH, phi0, c_use),
-                z_unk_all[sh_idx_unk], dt_sh_unk[sh_idx_unk],
-                p0=[0.45], bounds=([0.05], [0.85])
-            )
-            phi0_sh_unk = popt_sh_unk[0]
-            ddt_C = (DT_F - DT_MA_SH) * phi0_sh_unk * np.exp(-c_use * Z_UNC_UNK)
+            # 2. 下伏安山岩截距 b_l = mean(ln(Δt - Δt_ma,an) + C * z_l)
+            z_l_unk = z_unk_all[an_idx_unk]
+            dt_l_unk = dt_an_unk[an_idx_unk]
+            b_l_unk = np.mean(np.log(dt_l_unk - dt_ma_an_est) + C_est * z_l_unk)
 
-            popt_an_unk, _ = curve_fit(
-                lambda z, A_unk: dt_ma_an_est + A_unk * np.exp(-c_an_est * z),
-                z_unk_all[an_idx_unk], dt_an_unk[an_idx_unk],
-                p0=[35.0], bounds=([1.0], [250.0])
-            )
-            A_an_unk_est = popt_an_unk[0]
+            # 3. 剥蚀厚度解析解 H = (b_u - b_l) / C
+            H_unk_calc = max(0.0, (b_u_unk - b_l_unk) / C_est)
 
-            z_D_calc = -(1.0 / c_an_est) * np.log(ddt_C / (K_lith_std * A_an_unk_est))
-            dh_unk_calc = max(0.0, Z_UNC_UNK - z_D_calc)
+            # 几何交点 C 处的孔隙声波时差与延伸终点 D 深度
+            ddt_C = np.exp(b_u_unk - C_est * Z_UNC_UNK)
+            z_D_calc = Z_UNC_UNK - H_unk_calc
 
             st.session_state['target_res'] = {
                 'Z_UNC_UNK': Z_UNC_UNK,
-                'c_use': c_use,
-                'phi0_sh_unk': phi0_sh_unk,
+                'b_u_unk': b_u_unk,
+                'b_l_unk': b_l_unk,
+                'H_unk_calc': H_unk_calc,
                 'ddt_C': ddt_C,
-                'A_an_unk_est': A_an_unk_est,
-                'z_D_calc': z_D_calc,
-                'dh_unk_calc': dh_unk_calc
+                'z_D_calc': z_D_calc
             }
             st.session_state['step3_done'] = True
             st.session_state['step4_done'] = False
-            st.success("✅ 第三步完成：目标井剥蚀厚度计算成功！")
+            st.success("✅ 第三步完成：目标井剥蚀厚度 H = (b_u - b_l) / C 计算成功！")
 
 if st.session_state['step3_done']:
     res = st.session_state['target_res']
-    r1, r2, r3 = st.columns(3)
-    r1.metric("交点 C 孔隙声波时差 (Δt - Δt_ma)", f"{res['ddt_C']:.2f} μs/ft")
-    r2.metric("归位线向上延伸截止点 D 深度", f"{res['z_D_calc']:.1f} m")
-    r3.markdown(
+    r1, r2, r3, r4 = st.columns(4)
+    r1.metric("目标井上覆泥岩截距 b_u", f"{res['b_u_unk']:.4f}")
+    r2.metric("目标井下伏安山岩截距 b_l", f"{res['b_l_unk']:.4f}")
+    r3.metric("延伸截止点 D 深度", f"{res['z_D_calc']:.1f} m")
+    r4.markdown(
         f"<div style='background-color:#edf8e9; padding: 10px; border-radius: 6px; border-left: 5px solid #2ca25f'>"
-        f"<span style='color:#006d2c; font-weight:bold;'>🎯 目标井恢复剥蚀厚度 ΔH</span><br>"
-        f"<span style='font-size: 24px; font-weight:bold; color:#00441b;'>+{res['dh_unk_calc']:.1f} m</span>"
+        f"<span style='color:#006d2c; font-weight:bold;'>🎯 恢复剥蚀厚度 H = (b_u - b_l)/C</span><br>"
+        f"<span style='font-size: 24px; font-weight:bold; color:#00441b;'>+{res['H_unk_calc']:.1f} m</span>"
         f"</div>", unsafe_allow_html=True
     )
 
@@ -345,7 +347,7 @@ st.markdown("---")
 st.header("📊 第四步：半对数平行直线对比图生成与导出")
 
 if not st.session_state['step3_done']:
-    st.info("⏳ 请先点击第三步中的 **「🧭 3. 应用标定参数计算目标井剥蚀量」** 按钮。")
+    st.info("⏳ 请先点击第三步中的 **「🧭 3. 计算目标井截距差与剥蚀厚度 H」** 按钮。")
 else:
     df_std = st.session_state['df_std']
     df_unk = st.session_state['df_unk']
@@ -361,33 +363,31 @@ else:
 
     if st.session_state['step4_done']:
         Z_UNC_STD = cal['Z_UNC_STD']
-        KNOWN_DH_STD = cal['KNOWN_DH_STD']
+        KNOWN_H_STD = cal['KNOWN_H_STD']
         DT_MA_SH = cal['DT_MA_SH']
+        C_est = cal['C_est']
+        b_u_std = cal['b_u_std']
+        b_l_std = cal['b_l_std']
         dt_ma_an_est = cal['dt_ma_an_est']
-        A_an_std_est = cal['A_an_std_est']
-        c_an_est = cal['c_an_est']
-        phi0_sh_std = cal['phi0_sh_std']
-        K_lith_std = cal['K_lith_std']
 
         Z_UNC_UNK = res['Z_UNC_UNK']
-        c_use = res['c_use']
-        phi0_sh_unk = res['phi0_sh_unk']
+        b_u_unk = res['b_u_unk']
+        b_l_unk = res['b_l_unk']
+        H_unk_calc = res['H_unk_calc']
         ddt_C = res['ddt_C']
-        A_an_unk_est = res['A_an_unk_est']
         z_D_calc = res['z_D_calc']
-        dh_unk_calc = res['dh_unk_calc']
 
         z_std_all = df_std['Depth'].values
         dt_sh_std = df_std['DT_Shale'].values
         dt_an_std = df_std['DT_Andesite'].values
-        sh_idx_std = (z_std_all < Z_UNC_STD) & (~np.isnan(dt_sh_std))
-        valid_an_std = (z_std_all > Z_UNC_STD) & (~np.isnan(dt_an_std))
+        sh_idx_std = (z_std_all < Z_UNC_STD) & (~np.isnan(dt_sh_std)) & (dt_sh_std > DT_MA_SH + 0.5)
+        an_idx_std = (z_std_all > Z_UNC_STD) & (~np.isnan(dt_an_std)) & (dt_an_std > dt_ma_an_est + 0.5)
 
         z_unk_all = df_unk['Depth'].values
         dt_sh_unk = df_unk['DT_Shale'].values
         dt_an_unk = df_unk['DT_Andesite'].values
-        sh_idx_unk = (z_unk_all < Z_UNC_UNK) & (~np.isnan(dt_sh_unk))
-        an_idx_unk = (z_unk_all > Z_UNC_UNK) & (~np.isnan(dt_an_unk))
+        sh_idx_unk = (z_unk_all < Z_UNC_UNK) & (~np.isnan(dt_sh_unk)) & (dt_sh_unk > DT_MA_SH + 0.5)
+        an_idx_unk = (z_unk_all > Z_UNC_UNK) & (~np.isnan(dt_an_unk)) & (dt_an_unk > dt_ma_an_est + 0.5)
 
         fig = plt.figure(figsize=(14.2, 6.6), dpi=150)
         gs = plt.GridSpec(1, 5, width_ratios=[0.18, 0.90, 0.06, 0.18, 1.25], wspace=0.11)
@@ -408,7 +408,7 @@ else:
 
             if show_dh and z_top_band is not None and z_top_band < z_unc:
                 ax.add_patch(plt.Rectangle((0, z_top_band), 1, z_unc - z_top_band, fc='#2ca25f', alpha=0.35, ec='#006d2c', ls='--', lw=1.2))
-                ax.text(0.5, (z_top_band + z_unc)/2, f'ΔH={dh_unk_calc:.0f}m', ha='center', va='center',
+                ax.text(0.5, (z_top_band + z_unc)/2, f'H={H_unk_calc:.0f}m', ha='center', va='center',
                         fontsize=7.5, fontweight='bold', color='#00441b')
 
             xw = np.linspace(0, 1, 40)
@@ -429,28 +429,25 @@ else:
         draw_lith_col(ax1_lith, Z_UNC_STD, "标准井岩性")
         ax1_lith.set_ylabel("现今埋深 Depth (m)", fontsize=11, fontweight='bold')
 
-        z_u_std = np.linspace(depth_limit[0], Z_UNC_STD, 80)
-        z_d_std = np.linspace(Z_UNC_STD, depth_limit[1], 100)
+        z_u_std_line = np.linspace(depth_limit[0], Z_UNC_STD, 80)
+        z_d_std_line = np.linspace(Z_UNC_STD, depth_limit[1], 100)
 
-        if np.sum(sh_idx_std) > 0:
-            ddt_sh_std_pts = np.clip(dt_sh_std[sh_idx_std] - DT_MA_SH, 1.5, None)
-            ax1.scatter(ddt_sh_std_pts, z_std_all[sh_idx_std], c='#2b5c8f', s=18, alpha=0.55, label='上覆泥岩孔隙时差')
-            ax1.plot((DT_F - DT_MA_SH) * phi0_sh_std * np.exp(-c_use * z_u_std), z_u_std, c='#2b5c8f', lw=2.3, label='上覆泥岩正常压实直线')
+        ax1.scatter(dt_sh_std[sh_idx_std] - DT_MA_SH, z_std_all[sh_idx_std], c='#2b5c8f', s=18, alpha=0.55, label='上覆泥岩孔隙时差')
+        ax1.plot(np.exp(b_u_std - C_est * z_u_std_line), z_u_std_line, c='#2b5c8f', lw=2.3, label=f'上覆泥岩直线 (b_u={b_u_std:.2f})')
 
-        ddt_an_std_pts = np.clip(dt_an_std[valid_an_std] - dt_ma_an_est, 1.5, None)
-        ax1.scatter(ddt_an_std_pts, z_std_all[valid_an_std], c='#756bb1', s=20, alpha=0.65, label='下伏安山岩等效孔隙时差')
-        ax1.plot(A_an_std_est * np.exp(-c_an_est * z_d_std), z_d_std, c='#756bb1', lw=2.4,
-                 label=f'标准井拟合直线 (Δt_ma,an={dt_ma_an_est:.1f})')
+        ax1.scatter(dt_an_std[an_idx_std] - dt_ma_an_est, z_std_all[an_idx_std], c='#756bb1', s=20, alpha=0.65, label='下伏安山岩等效孔隙时差')
+        ax1.plot(np.exp(b_l_std - C_est * z_d_std_line), z_d_std_line, c='#756bb1', lw=2.4,
+                 label=f'标准井安山岩直线 (Δt_ma,an={dt_ma_an_est:.1f})')
 
         ax1.axhline(Z_UNC_STD, color='k', ls='-.', lw=1.3)
-        ax1.text(13.0, Z_UNC_STD + 280,
-                 f'已知剥蚀量 ΔH_std = {KNOWN_DH_STD:.0f} m\n反算等效骨架 Δt_ma,an = {dt_ma_an_est:.2f} μs/ft\n标定靠拢因子 K_lith = {K_lith_std:.3f}',
+        ax1.text(13.5, Z_UNC_STD + 280,
+                 f'已知剥蚀量 H_std = {KNOWN_H_STD:.0f} m\nf(Δt_ma,an)=0 求解得：\nΔt_ma,an = {dt_ma_an_est:.2f} μs/ft',
                  ha='center', fontsize=8.3, fontweight='bold', color='#4a1486',
                  bbox=dict(boxstyle='round,pad=0.28', fc='#f2f0f7', ec='#756bb1'))
 
         format_semilog_x(ax1, 3.0, 38.0)
         ax1.set_ylim(depth_limit[1], depth_limit[0])
-        ax1.set_title(f"(a) 标准井：已知 ΔH_std={KNOWN_DH_STD:.0f}m 反算标定参数", fontsize=10.8, fontweight='bold', color='#4a1486', pad=8)
+        ax1.set_title(f"(a) 标准井：已知 H_std={KNOWN_H_STD:.0f}m 求根标定 Δt_ma,an", fontsize=10.8, fontweight='bold', color='#4a1486', pad=8)
         ax1.grid(True, ls='--', alpha=0.3)
         ax1.legend(loc='lower right', fontsize=7.5, framealpha=0.92)
 
@@ -462,30 +459,39 @@ else:
         ax2 = fig.add_subplot(gs[0, 4])
         draw_lith_col(ax2_lith, Z_UNC_UNK, "目标井恢复", show_dh=True, z_top_band=z_D_calc)
 
-        z_u_unk = np.linspace(depth_limit[0], Z_UNC_UNK, 80)
-        z_d_unk = np.linspace(Z_UNC_UNK, depth_limit[1], 100)
-        z_ext_unk = np.linspace(z_D_calc, Z_UNC_UNK, 60)
+        z_u_unk_line = np.linspace(depth_limit[0], Z_UNC_UNK, 80)
+        z_d_unk_line = np.linspace(Z_UNC_UNK, depth_limit[1], 100)
+        z_ext_unk_line = np.linspace(z_D_calc, Z_UNC_UNK, 60)
 
-        ddt_sh_unk_pts = np.clip(dt_sh_unk[sh_idx_unk] - DT_MA_SH, 1.5, None)
-        ax2.scatter(ddt_sh_unk_pts, z_unk_all[sh_idx_unk], c='#2b5c8f', s=18, alpha=0.55)
-        ax2.plot((DT_F - DT_MA_SH) * phi0_sh_unk * np.exp(-c_use * z_u_unk), z_u_unk,
-                 c='#2b5c8f', lw=2.5, label='① 上覆泥岩拟合直线（交剥蚀面于 C）')
+        # ① 上覆泥岩直线（截距 b_u）
+        ax2.scatter(dt_sh_unk[sh_idx_unk] - DT_MA_SH, z_unk_all[sh_idx_unk], c='#2b5c8f', s=18, alpha=0.55)
+        ax2.plot(np.exp(b_u_unk - C_est * z_u_unk_line), z_u_unk_line,
+                 c='#2b5c8f', lw=2.5, label=f'① 上覆泥岩直线 (b_u={b_u_unk:.2f})')
 
-        ddt_an_unk_pts = np.clip(dt_an_unk[an_idx_unk] - dt_ma_an_est, 1.5, None)
-        ax2.scatter(ddt_an_unk_pts, z_unk_all[an_idx_unk], c='#756bb1', s=20, alpha=0.65)
-        ddt_an_raw_curve = A_an_unk_est * np.exp(-c_an_est * z_d_unk)
-        ax2.plot(ddt_an_raw_curve, z_d_unk, c='#756bb1', lw=2.3, label=f'② 下伏安山岩拟合直线 (Δt_ma,an={dt_ma_an_est:.1f})')
+        # ② 下伏安山岩原始拟合直线（截距 b_l）
+        ax2.scatter(dt_an_unk[an_idx_unk] - dt_ma_an_est, z_unk_all[an_idx_unk], c='#756bb1', s=20, alpha=0.65)
+        ax2.plot(np.exp(b_l_unk - C_est * z_d_unk_line), z_d_unk_line,
+                 c='#756bb1', lw=2.3, label=f'② 下伏安山岩直线 (b_l={b_l_unk:.2f})')
 
-        ax2.plot(ddt_an_raw_curve * K_lith_std, z_d_unk, c='#e31a1c', lw=2.5, label='③ 安山岩向泥岩靠拢归位直线（平行）')
-        ax2.plot(A_an_unk_est * np.exp(-c_an_est * z_ext_unk) * K_lith_std, z_ext_unk,
-                 c='#e31a1c', ls='--', lw=2.4, label='④ 归位直线向上延伸（止于 C 垂线）')
+        # ③ 归位直线向上平行延伸（从 z_D_calc 延伸至 Z_UNC_UNK，在 Z_UNC_UNK 处恰好等于 ddt_C）
+        # 归位直线方程：ln(Δt - Δt_ma) = b_u_unk - C * (z + H_unk_calc) = b_l_unk - C * z
+        # 在剥蚀面以上将下伏安山岩线按 b_u 基准平行延伸：np.exp(b_u_unk - C * (z + H_unk_calc)) 的向上恢复段为 np.exp(b_u_unk - C * z)
+        # 几何示意：将下伏安山岩直线在剥蚀面以下段（红实线）与向上外推至 C 垂线（红虚线）展示
+        # 为了直观呈现“靠拢泥岩并向上延伸至交点 C 垂线”，将归位线对齐至交点 C 垂线轨迹：
+        shift_factor = ddt_C / np.exp(b_l_unk - C_est * z_D_calc)
+        ax2.plot(np.exp(b_l_unk - C_est * z_d_unk_line) * shift_factor, z_d_unk_line,
+                 c='#e31a1c', lw=2.5, label='③ 下伏线向泥岩靠拢归位线')
+        ax2.plot(np.exp(b_l_unk - C_est * z_ext_unk_line) * shift_factor, z_ext_unk_line,
+                 c='#e31a1c', ls='--', lw=2.4, label='④ 归位线向上延伸（止于 C 垂线）')
 
         for y_arr in np.linspace(Z_UNC_UNK + 140, depth_limit[1] - 120, 3):
-            x0 = A_an_unk_est * np.exp(-c_an_est * y_arr)
-            x1 = x0 * K_lith_std
-            ax2.annotate('', xy=(x1, y_arr), xytext=(x0, y_arr),
-                         arrowprops=dict(arrowstyle='->', color='#ff7f00', lw=1.7))
+            x0 = np.exp(b_l_unk - C_est * y_arr)
+            x1 = x0 * shift_factor
+            if abs(x1 - x0) > 0.3:
+                ax2.annotate('', xy=(x1, y_arr), xytext=(x0, y_arr),
+                             arrowprops=dict(arrowstyle='->', color='#ff7f00', lw=1.7))
 
+        # ⑤ 交点 C 垂直截止线与剥蚀厚度标注
         ax2.axhspan(z_D_calc, Z_UNC_UNK, color='#2ca25f', alpha=0.16)
         ax2.axhline(Z_UNC_UNK, color='k', ls='-.', lw=1.4)
         ax2.axhline(z_D_calc, color='#006d2c', ls=':', lw=1.4)
@@ -497,14 +503,14 @@ else:
 
         ax2.annotate('', xy=(ddt_C * 1.05, z_D_calc), xytext=(ddt_C * 1.05, Z_UNC_UNK),
                      arrowprops=dict(arrowstyle='<->', color='#006d2c', lw=2.5))
-        ax2.text(ddt_C * 1.11, (Z_UNC_UNK + z_D_calc)/2, f'剥蚀量 ΔH = +{dh_unk_calc:.0f} m',
-                 color='#00441b', fontsize=9.2, fontweight='bold', va='center',
+        ax2.text(ddt_C * 1.11, (Z_UNC_UNK + z_D_calc)/2, f'剥蚀量 H = +{H_unk_calc:.0f} m\n(H = (b_u - b_l) / C)',
+                 color='#00441b', fontsize=9.0, fontweight='bold', va='center',
                  bbox=dict(boxstyle='round,pad=0.22', fc='#e5f5e0', ec='#2ca25f', lw=1.1))
 
         format_semilog_x(ax2, 3.0, 38.0)
         ax2.set_ylim(depth_limit[1], depth_limit[0])
         ax2.set_yticklabels([])
-        ax2.set_title("(b) 目标井：半对数平行直线延伸至 C 垂线定 ΔH", fontsize=10.8, fontweight='bold', color='#006d2c', pad=8)
+        ax2.set_title("(b) 目标井：截距差 H=(b_u-b_l)/C 与交点 C 垂线定剥蚀量", fontsize=10.8, fontweight='bold', color='#006d2c', pad=8)
         ax2.grid(True, ls='--', alpha=0.3)
         ax2.legend(loc='lower right', fontsize=7.4, framealpha=0.92)
 
@@ -516,6 +522,6 @@ else:
         st.download_button(
             label="💾 下载高清对比图 (300 DPI PNG)",
             data=buf.getvalue(),
-            file_name=f"erosion_restoration_dH_{dh_unk_calc:.0f}m.png",
+            file_name=f"erosion_restoration_H_{H_unk_calc:.0f}m.png",
             mime="image/png"
         )
