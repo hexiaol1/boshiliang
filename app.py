@@ -85,7 +85,7 @@ def generate_sample_data():
 # =========================================================================
 # 1. 初始化状态机 (Session State)
 # =========================================================================
-st.set_page_config(page_title="安山岩等效骨架标定与剥蚀量恢复系统", layout="wide")
+st.set_page_config(page_title="火成岩等效骨架标定与剥蚀量恢复平台", layout="wide")
 
 for key in ['step1_done', 'step2_done', 'step3_done', 'step4_done']:
     if key not in st.session_state:
